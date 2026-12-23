@@ -9,7 +9,7 @@
  *   - ![[embeds]]
  *   - $math$ / $$math$$ (KaTeX, loaded from vendors/katex)
  *   - > [!TYPE] callouts
- *   - [video:url|caption], [asciinema:id], [file:path|name], [ref:key]
+ *   - [video:url|caption], [asciinema:id], [file:path|name], [pdfviewer:path|name], [ref:key]
  *   - #hashtags
  */
 
@@ -302,6 +302,35 @@ export async function initEditorMarkdownExtensions() {
                         ? token.path
                         : `/content/uploads/${token.path}`
                 return `<a class="file-attachment" href="${escapeHtml(url)}" download>📎 ${escapeHtml(token.name)}</a>`
+            },
+        },
+
+        // [pdfviewer:path|name] — 在线阅读器（后台预览显示占位卡片）
+        {
+            name: "pdfViewer",
+            level: "inline",
+            start(src) {
+                return src.indexOf("[pdfviewer:")
+            },
+            tokenizer(src) {
+                const rule = /^\[pdfviewer:([^\]]+)\]/
+                const match = rule.exec(src)
+                if (match) {
+                    const content = match[1].trim()
+                    const [path, name] = content.includes("|") ? content.split("|") : [content, null]
+                    return {
+                        type: "pdfViewer",
+                        raw: match[0],
+                        path: path.trim(),
+                        name: name?.trim() || path.split("/").pop()?.trim(),
+                    }
+                }
+                return undefined
+            },
+            renderer(token) {
+                return `<div class="pdf-viewer pdf-viewer-preview" style="border:1px dashed #9cc3ee;border-radius:6px;padding:1rem;text-align:center;color:#2563eb;background:#f4f8ff">📖 在线阅读器：${escapeHtml(
+                    token.name || "PDF"
+                )}</div>`
             },
         },
 

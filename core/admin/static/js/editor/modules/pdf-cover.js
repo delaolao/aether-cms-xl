@@ -59,9 +59,8 @@ function formatBytes(bytes) {
 }
 
 /**
- * 正文里第一个 PDF 附件指令。
- * 复用 core/lib/media/attachments.js 的解析口径：先剥掉代码块与行内代码，
- * 再匹配 `[file:路径|名称]`。
+ * 正文里第一个 PDF 指令（附件下载 `[file:…]` 或在线阅读器 `[pdfviewer:…]`）。
+ * 复用 core/lib/media/attachments.js 的解析口径：先剥掉代码块与行内代码。
  *
  * @param {string} markdown
  * @returns {{path: string, name: string, external: boolean}|null}
@@ -73,24 +72,33 @@ export function findFirstPdfAttachment(markdown) {
         .replace(/~~~[\s\S]*?~~~/g, " ")
         .replace(/`[^`\n]*`/g, " ")
 
-    const re = /\[file:([^\]|]+)(?:\|([^\]]*))?\]/g
+    const re = /\[(file|pdfviewer):([^\]|]+)(?:\|([^\]]*))?\]/g
     let match
     while ((match = re.exec(prose)) !== null) {
-        const path = match[1].trim()
+        const kind = match[1].toLowerCase()
+        const path = match[2].trim()
         if (!path) continue
         const clean = path.split(/[?#]/)[0]
         if (!/\.pdf$/i.test(clean)) continue
         return {
             path,
-            name: (match[2] || "").trim() || clean.split("/").pop() || clean,
+            name: (match[3] || "").trim() || clean.split("/").pop() || clean,
             external: /^https?:\/\//i.test(path),
+            viewer: kind === "pdfviewer",
         }
     }
     return null
 }
 
-/** 附件路径 → 前台 URL（相对 uploads，形如 documents/x.pdf） */
-function attachmentUrl(path) {
+/**
+ * 附件路径 → 可读取 URL。
+ * - 普通附件：相对 uploads 的公开 URL（documents/x.pdf）
+ * - 阅读器模式：走后台上传接口读受保护 PDF（需登录；路径不暴露给前台）
+ */
+function attachmentUrl(path, viewer) {
+    if (viewer) {
+        return `/api/pdf/file?path=${encodeURIComponent(String(path).replace(/^[/\\]+/, ""))}`
+    }
     if (/^https?:\/\//i.test(path)) return path
     return `/content/uploads/${String(path).replace(/^[/\\]+/, "")}`
 }
@@ -205,7 +213,7 @@ export class PdfCover {
         try {
             this.setStatus(tr("pdfCover_reading", null, "正在读取 PDF…"))
 
-            const res = await fetch(attachmentUrl(attachment.path))
+            const res = await fetch(attachmentUrl(attachment.path, attachment.viewer))
             if (!res.ok) {
                 throw new Error(tr("pdfCover_fetchFailed", { status: res.status }, `读取 PDF 失败（HTTP {status}）`))
             }

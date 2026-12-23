@@ -77,6 +77,7 @@ export class AttachmentsManager {
         this.busy = false
         this.menu = null
         this.input = null
+        this.viewerInput = null
         this.buttons = []
     }
 
@@ -104,6 +105,19 @@ export class AttachmentsManager {
             if (files.length) this.uploadFiles(files)
         })
         document.body.appendChild(this.input)
+
+        // 在线阅读器模式的文件选择框（仅 PDF，上传到受保护目录）
+        this.viewerInput = document.createElement("input")
+        this.viewerInput.type = "file"
+        this.viewerInput.accept = ".pdf,application/pdf"
+        this.viewerInput.multiple = true
+        this.viewerInput.style.display = "none"
+        this.viewerInput.addEventListener("change", () => {
+            const files = Array.prototype.slice.call(this.viewerInput.files || [])
+            this.viewerInput.value = ""
+            if (files.length) this.uploadViewerFiles(files)
+        })
+        document.body.appendChild(this.viewerInput)
 
         document.addEventListener("click", (event) => {
             if (this.menu && !this.menu.contains(event.target) && !event.target.closest('[data-command="attach"]')) {
@@ -147,6 +161,13 @@ export class AttachmentsManager {
             <p class="help-text" style="margin:6px 4px 2px">
                 ${tr("attach_hint", null, "插入后正文里会写成 [file:…] 附件块，前台显示下载按钮；PDF 可一键生成封面。")}
             </p>
+            <button type="button" class="btn btn-sm" data-attach-action="viewer-upload"
+                style="display:block;width:100%;text-align:left;margin:8px 0 4px">
+                📖 ${tr("attach_viewer_upload", null, "上传 PDF 并插入在线阅读器")}
+            </button>
+            <p class="help-text" style="margin:6px 4px 2px">
+                ${tr("attach_viewer_hint", null, "阅读器模式：PDF 存放到受保护目录，前台只显示阅读器，不提供下载链接。")}
+            </p>
             <p class="help-text attach-status" style="margin:2px 4px 2px"></p>`
 
         const rect = anchor.getBoundingClientRect()
@@ -163,6 +184,15 @@ export class AttachmentsManager {
             this.closeMenu()
             this.chooseFromLibrary()
         })
+        menu.querySelector('[data-attach-action="viewer-upload"]').addEventListener("click", () => {
+            this.closeMenu()
+            this.pickViewerFiles()
+        })
+    }
+
+    /** 打开仅限 PDF 的文件选择框（阅读器模式） */
+    pickViewerFiles() {
+        if (this.viewerInput) this.viewerInput.click()
     }
 
     closeMenu() {
@@ -181,9 +211,15 @@ export class AttachmentsManager {
 
     /* -------------------------------------------------------- 插入到正文 */
 
-    /** 在光标处插入 `[file:路径|显示名]`，并通知编辑器"内容变了" */
-    insertDirective(mediaItem, originalName) {
-        const path = directivePathFor(mediaItem)
+    /**
+     * 在光标处插入指令，并通知编辑器"内容变了"。
+     * options.viewer = true 时写 `[pdfviewer:路径|显示名]`（在线阅读器），否则写 `[file:…]`。
+     */
+    insertDirective(mediaItem, originalName, options = {}) {
+        const viewer = options.viewer === true
+        const path = viewer
+            ? String(mediaItem?.path || "").replace(/^[/\\]+/, "")
+            : directivePathFor(mediaItem)
         if (!path || !this.markdownTextarea) return null
 
         // ⚠️ 服务端会把文件名规范化：`教学案例示例.pdf` → `-ba36722ef7cda039.pdf`
@@ -192,7 +228,7 @@ export class AttachmentsManager {
         const readable =
             originalName || mediaItem.title || mediaItem.originalFilename || mediaItem.filename || path
         const name = displayNameFor(readable)
-        const directive = `[file:${path}|${name}]`
+        const directive = viewer ? `[pdfviewer:${path}|${name}]` : `[file:${path}|${name}]`
         const textarea = this.markdownTextarea
         const start = textarea.selectionStart === undefined ? textarea.value.length : textarea.selectionStart
         const end = textarea.selectionEnd === undefined ? start : textarea.selectionEnd
@@ -201,7 +237,7 @@ export class AttachmentsManager {
         textarea.selectionStart = textarea.selectionEnd = start + directive.length
         textarea.dispatchEvent(new Event("input", { bubbles: true }))
         textarea.focus()
-        return { directive, path, name, isPdf: /\.pdf$/i.test(path) }
+        return { directive, path, name, isPdf: /\.pdf$/i.test(path), viewer }
     }
 
     /* ------------------------------------------------------------ 上传 */
@@ -246,6 +282,53 @@ export class AttachmentsManager {
         if (title) formData.append("alt", title)
 
         const res = await fetch("/api/media/upload", { method: "POST", body: formData })
+        const payload = await res.json().catch(() => null)
+        if (!res.ok || !payload || !payload.success || !payload.data) {
+            throw new Error((payload && payload.error) || `HTTP ${res.status}`)
+        }
+        return payload.data
+    }
+
+    /* -------------------------------------------- 上传 PDF（在线阅读器模式） */
+
+    async uploadViewerFiles(files) {
+        if (this.busy) return
+        this.busy = true
+        let inserted = 0
+        let firstPdf = false
+        const failures = []
+
+        for (const file of files) {
+            try {
+                if (!/\.pdf$/i.test(file.name)) {
+                    throw new Error(tr("attach_onlyPdf", null, "在线阅读器仅支持 PDF 文件"))
+                }
+                const media = await this.uploadViewerOne(file)
+                const result = this.insertDirective(media, file.name, { viewer: true })
+                if (result) {
+                    inserted++
+                    firstPdf = true
+                }
+            } catch (error) {
+                console.error("[attachments] 阅读器上传失败:", error)
+                failures.push(`${file.name}：${error.message}`)
+            }
+        }
+
+        this.busy = false
+        if (failures.length) {
+            window.alert(tr("attach_failed", { detail: failures.join("\n") }, `上传失败：\n{detail}`))
+        }
+        if (inserted) {
+            this.offerCover(firstPdf, inserted)
+        }
+    }
+
+    /** POST /api/pdf/upload → 受保护目录 vault/documents/ */
+    async uploadViewerOne(file) {
+        const formData = new FormData()
+        formData.append("file", file, file.name)
+        const res = await fetch("/api/pdf/upload", { method: "POST", body: formData })
         const payload = await res.json().catch(() => null)
         if (!res.ok || !payload || !payload.success || !payload.data) {
             throw new Error((payload && payload.error) || `HTTP ${res.status}`)

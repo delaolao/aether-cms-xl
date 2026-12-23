@@ -5,6 +5,7 @@ import { setupAdminRoutes } from "./admin/routes.js"
 // Import API routes
 import { setupContentApi } from "./api/content-api.js"
 import { setupMediaApi } from "./api/media-api.js"
+import { setupPdfApi } from "./api/pdf-api.js"
 import { setupThemeApi } from "./api/theme-api.js"
 import { setupUserApi } from "./api/user-api.js"
 import { setupStaticApi } from "./api/static-api.js"
@@ -74,6 +75,8 @@ export async function setupApp(app, config) {
         /^\/content\/data(\/|$)/i,
         /^\/content\/cache(\/|$)/i,
         /^\/content\/uploads\/.*\.json$/i,
+        // 在线阅读器模式的 PDF：只能经 /api/pdf/stream（短期凭证）或后台接口读取
+        /^\/content\/uploads\/vault(\/|$)/i,
         /^\/release(\/|$)/i,
         /^\/(package\.json|package-lock\.json|index\.js)$/i,
         /^\/(README|CHANGELOG|LICENSE|DEPLOYMENT-AI-TAGS)(\.[a-z]+)?$/i,
@@ -312,6 +315,10 @@ export async function setupApp(app, config) {
             if (str.includes('class="share-bar"') && !str.includes("share-bar.js")) {
                 extra += '<script src="/assets/share-bar.js" defer></script>\n'
             }
+            // PDF 在线阅读器：只在含阅读器容器的页面加载，静态资源本身已随 assets 部署
+            if ((str.includes('class="pdf-viewer') || str.includes("data-pdf-viewer")) && !str.includes("pdf-reader.js")) {
+                extra += '<script src="/assets/pdf-reader.js" defer></script>\n'
+            }
             // Live search suggestions on /search (the page works without JS —
             // the script only adds a dropdown fed by the public API).
             if (str.includes("data-search-suggest") && !str.includes("search-suggest.js")) {
@@ -541,6 +548,7 @@ export async function setupApp(app, config) {
     setupContentApi(app, systems)
     setupThemeApi(app, systems)
     setupMediaApi(app, systems)
+    setupPdfApi(app, systems)
     setupUserApi(app, systems)
     setupStaticApi(app, systems)
     setupPublicApi(app, systems) // /api/public/* + /oembed (read-only, CORS open)

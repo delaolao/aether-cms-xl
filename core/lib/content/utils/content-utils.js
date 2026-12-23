@@ -374,6 +374,9 @@ export function detectMediaBadges(content) {
     if (/\[file:/i.test(content)) {
         badges.push({ type: "file", icon: "📎", label: "含附件" })
     }
+    if (/\[pdfviewer:/i.test(content)) {
+        badges.push({ type: "file", icon: "📖", label: "含 PDF 在线阅读" })
+    }
     return badges
 }
 
@@ -388,6 +391,7 @@ export function detectMediaBadges(content) {
  *   [video:URL|Caption]      → Caption        (URL dropped)
  *   [asciinema:id|Caption]   → Caption
  *   [file:path|Name]         → Name (or basename)
+ *   [pdfviewer:path|Name]    → Name (or basename)
  *   [ref:key]                → dropped
  *   [[Note|Label]]           → Label
  *   ![[image.png]]           → dropped,  ![[Note]] → Label
@@ -416,6 +420,10 @@ export function markdownToPlainText(markdown) {
             .replace(/\[video:([^\]|]+)(?:\|([^\]]+))?\]/g, (match, url, caption) => caption || " ")
             .replace(/\[asciinema:([^\]|]+)(?:\|([^\]]+))?\]/g, (match, id, caption) => caption || " ")
             .replace(/\[file:([^\]|]+)(?:\|([^\]]+))?\]/g, (match, path, name) => {
+                const fallback = String(path).split("/").pop() || ""
+                return name || fallback || " "
+            })
+            .replace(/\[pdfviewer:([^\]|]+)(?:\|([^\]]+))?\]/g, (match, path, name) => {
                 const fallback = String(path).split("/").pop() || ""
                 return name || fallback || " "
             })

@@ -14,6 +14,7 @@
  *   - [video:url|caption]    → YouTube / Vimeo / local video embeds
  *   - [asciinema:id|caption] → asciinema terminal casts
  *   - [file:path|name]       → file attachment links
+ *   - [pdfviewer:path|name]  → protected in-page PDF reader (no download link)
  *   - [ref:key]              → reference placeholders (BibTeX not wired yet)
  *   - #hashtag               → tag links
  *
@@ -25,6 +26,7 @@ import { Marked } from "marked"
 import katex from "katex"
 import { readPeerTubeMetaSync, ensurePeerTubeMeta } from "../media/peertube.js"
 import { buildAttachmentBlock } from "../media/attachments.js"
+import { buildPdfViewerHtml } from "../media/pdf-vault.js"
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -477,6 +479,39 @@ function createExtensions(options) {
                     ? token.path
                     : `${uploadsPrefix}/${token.path}`
                 return `<a class="file-attachment" href="${escapeHtml(url)}" download>📎 ${escapeHtml(token.name)}</a>`
+            },
+        },
+
+        // [pdfviewer:vault/documents/xxx.pdf|name]
+        // 在线阅读器（独立于 [file:…] 附件下载）：只输出阅读器容器 + 短期凭证，
+        // 不输出 PDF 路径或下载链接。见 core/lib/media/pdf-vault.js
+        {
+            name: "pdfViewer",
+            level: "inline",
+            start(src) {
+                return src.indexOf("[pdfviewer:")
+            },
+            tokenizer(src) {
+                const rule = /^\[pdfviewer:([^\]]+)\]/
+                const match = rule.exec(src)
+                if (match) {
+                    const content = match[1].trim()
+                    const [path, name] = content.includes("|") ? content.split("|") : [content, null]
+                    return {
+                        type: "pdfViewer",
+                        raw: match[0],
+                        path: path.trim(),
+                        name: name?.trim() || path.split("/").pop()?.trim(),
+                    }
+                }
+                return undefined
+            },
+            renderer(token) {
+                return buildPdfViewerHtml({
+                    path: token.path,
+                    name: token.name,
+                    uploadsDir: options.uploadsDir,
+                })
             },
         },
 

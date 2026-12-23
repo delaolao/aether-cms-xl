@@ -397,21 +397,25 @@ screenshot.svg
 3. 每个路由都点一遍：`/`、`/post/<slug>`、`/category/<名>`、`/stage/<学段>`、`/tag-cloud`、
    `/search?q=`、`/notes/graph`、`/videos`、`/sitemap.html`、一个不存在的路径（应 404）；
 
-## PDF 资料封面（2026-09-19，v0.17.6）
+## PDF 资料封面（2026-09-19，v0.17.6）与在线阅读器（2026-12-23，v0.18.0）
 
-### 为什么是"封面图"而不是"站内阅读器"
+### 先落地的是「封面图 + 附件下载」
 
 使用方的真实诉求是两件事：**① 下载前能看见内容**、**② 资料卡片别只有标题**。
-评估过三条路：
+当时评估过三条路：
 
-| 方案 | 成本 | 服务端负担 | 结论 |
+| 方案 | 成本 | 服务端负担 | 当时的结论 |
 |---|---|---|---|
 | 封面图（PDF 第 1 页 → 图片） | 中 | **0**（在管理员浏览器里生成一次） | ✅ 采用：一次解决两个诉求，图片可缓存、可复用、可被分享卡使用 |
-| 站内阅读器（vendor pdf.js / iframe） | 中 | 0 | ⏸ 只解决①、不解决②；访客要多下 1.5 MB（vendor 版）→ 按需再加 |
+| 站内阅读器（vendor pdf.js / iframe） | 中 | 0 | ⏸ 当时只解决①、不解决②；2026-12-23 因新需求启用，见下文 |
 | 服务器端 PDF→图片（poppler 等） | 高 | **大**（子进程 + CPU + CJK 字体 + 缓存清理，且部署脚本不装系统依赖） | ❌ 明确不做 |
 
 另外两条"看着省事其实更糟"的路也被排除：**列表页**用客户端 pdf.js 生成缩略图（每张卡都要下整份 PDF）、
 为了缩略图在前台引入 pdf.js（访客白背 1.5 MB）。
+
+2026-12-23 使用方进一步明确：**发布 PDF 资源时要能在浏览器里以"阅读器"封装浏览，
+且不暴露 PDF 下载链接**。因此新增第二种发布方式（在线阅读器），与封面图 + 附件下载
+**并存**；旧方式一条链路都没改。详见文末「PDF 在线阅读器」。
 
 ### 插入附件（工具栏「📎」）—— v0.17.7
 
@@ -462,8 +466,9 @@ featuredImage:
 
 ### 生成流程（后台，管理员浏览器里）
 
-`core/admin/static/js/editor/modules/pdf-cover.js`：解析正文第一个 `[file:…pdf]`（口径与
-`core/lib/media/attachments.js` 一致：跳过代码块/行内代码）→ `fetch` 取字节 →
+`core/admin/static/js/editor/modules/pdf-cover.js`：解析正文第一个 PDF 指令
+（`[file:…pdf]` 或 `[pdfviewer:vault/…pdf]`；口径与附件解析一致：跳过代码块/行内代码）；
+阅读器模式经登录态 `/api/pdf/file` 读取受保护 PDF，其余流程相同 → `fetch` 取字节 →
 `pdfjs.getDocument({ data })`（**用 data 而不是 URL**：LiteNode 静态服务没有 206，用 URL 会退化成整份下载）
 → 渲染第 1 页到 canvas（**先铺白底**，否则 JPEG 是黑底）→ JPEG(0.85, 宽 1000px) →
 `POST /api/media/upload` → 写入 `featuredImage`（**直接调 `editorState.setFeaturedImage`**：
@@ -485,3 +490,89 @@ pdf.js 运行时用 `.\tools\fetch-pdfjs.ps1` 取件（npm pack 优先，失败�
   Word/WPS 导出的 PDF 通常已嵌入字体，扫描件更是纯图片 —— 都不受影响。
 - 封面图是**实例数据**（`content/uploads/images/`，不入库），走既有 `tools/backup-content.ps1` 备份。
 - 手机端：pdf.js 渲染大页面会吃内存，所以封面选择"只渲染第 1 页 + 1000px 宽"。
+
+## PDF 在线阅读器（2026-12-23，v0.18.0）
+
+### 目标与边界
+
+- 资源提供方发布 PDF 时，可在浏览器里以"阅读器"封装浏览；页面与附件区**不出现 PDF 下载链接**
+- 与现有「封面 + `[file:…]` 附件下载」并存，旧文章/旧流程零改动
+- 做到的是"不暴露直链 + 移除下载/打印入口 + 受保护目录 + 短期加密凭证"；
+  浏览器渲染必然接收 PDF 字节，懂开发者工具的人仍能在网络面板抓到当次流。
+  若以后要求"源文件不出服务器"，可再升级为服务端逐页转图片模式（服务器已装 `pdftoppm` 等，本版未用）
+
+### 发布方式
+
+- 后台：**编辑器工具栏 📎 →「上传 PDF 并插入在线阅读器」**
+  → `POST /api/pdf/upload`（需登录；仅 `.pdf`，校验 `%PDF-` 魔数）
+- 正文指令：
+
+  ```markdown
+  [pdfviewer:vault/documents/xxx.pdf|显示名]
+  ```
+
+- 该指令不会进入附件下载块；卡片会多一个 `📖` 角标；摘要清洗会保留显示名、去掉路径
+- 原有 `[file:documents/xxx.pdf|名称]` 仍生成封面 + 下载附件列表，两种指令可在同一篇文章混用
+
+### 存储与取流
+
+- 受保护文件目录：`content/uploads/vault/documents/`（`content/uploads/` 已在 `.gitignore` 中）
+- `core/app.js` 的静态守卫拦截 `/content/uploads/vault/**`，直连返回 404
+- 渲染时只输出阅读器容器（`data-pdf-viewer`）与一个凭证（`data-pdf-token`），不输出文件路径/URL
+- 凭证：AES-256-GCM 加密 `{p: 相对路径, e: 过期时间}`，密钥由 `COOKIE_SECRET` 派生；
+  有效期由 `.env` 的 `PDF_VIEWER_TOKEN_TTL` 控制（秒，默认 `43200` = 12 小时）
+- 取流：`GET /api/pdf/stream?t=<凭证>` → 校验后返回 `application/pdf`、`Content-Disposition: inline`、
+  `Cache-Control: private, no-store`、`X-Robots-Tag: noindex`；伪造/过期返回 403
+- 后台封面生成使用 `GET /api/pdf/file?path=…`（需登录）；无登录态返回 401
+
+### 前台阅读器
+
+- `assets/pdf-reader.js`：按需注入（页面含 `class="pdf-viewer"` 时才加载）
+- 复用 `core/admin/static/vendors/pdfjs/` 的 pdf.js（后台原本已随仓库提供，未新增依赖）
+- pdf.js 渲染到 canvas：上一页 / 下一页 / 页码跳转 / 缩放 / 适应宽度 / 全屏 / 键盘翻页
+- **无下载、打印按钮**；阅读器禁用右键；`@media print` 隐藏；凭证用完即从 DOM 删除
+- 凭证过期后阅读器提示"阅读凭证已过期，请刷新页面后重试"
+- 仅动态站点生效；静态导出不生成阅读器
+
+### 本次改动的运行时文件（部署用）
+
+```
+assets/aether-extras.css
+assets/pdf-reader.js                                              (新增)
+core/app.js
+core/api/pdf-api.js                                               (新增)
+core/lib/content/utils/content-utils.js
+core/lib/markdown/markdown-renderer.js
+core/lib/media/pdf-vault.js                                       (新增)
+core/admin/static/js/editor/markdown-editor/modules/editor-markdown-extensions.js
+core/admin/static/js/editor/modules/attachments-manager.js
+core/admin/static/js/editor/modules/pdf-cover.js
+core/admin/static/js/i18n.js
+core/admin/views/partials/markdown-editor-toolbar.html
+```
+
+文档/配置：`README.md`、`CHANGELOG.md`、`docs/XL-PROJECT.md`、`.env.example`。
+
+### 验证（2026-12-23）
+
+- 本地：`node --check` 全部通过；vault 存取 / 路径穿越拦截 / 凭证篡改与伪造校验通过；
+  `renderMarkdown` 渲染 `[pdfviewer:…]` 不泄露路径、同文 `[file:…]` 仍输出下载链接；
+  本地起完整站点，登录后真实上传 → 后台读取 200（无登录 401）→ 文章页注入阅读器脚本；
+  无头 Chrome 实测阅读器渲染 2 页（canvas 1039×1344）、翻页、缩放 120%、无下载链接；
+- 线上（https://xl.dleu.net）：部署前备份；线上自检 PDF → 阅读器渲染；`/api/pdf/stream` 200
+  （`application/pdf` + `inline`）；`/content/uploads/vault/**` 直连 404；坏凭证 403；
+  旧 `[file:…]` 下载链接保留；首页 / 文章页 / 后台登录页均 200。
+
+### 回滚
+
+```bash
+# 1) 还原代码（2026-12-23 部署前整包备份）
+tar xzf /home/admin/aether-sync-backups/xl-code-20261223-pdfviewer.tar.gz \
+    -C /data/te_se_zi_yuan/xl/aether-cms
+
+# 2) 重启 xl 实例（tmux 会话 10）
+tmux send-keys -t 10 C-c; sleep 2; tmux send-keys -t 10 'npm start' Enter
+```
+
+`content/uploads/vault/` 下的受保护 PDF 与实例数据不在备份包内，按需保留；
+还原后新增的三个运行时文件仍在目录中但不被旧代码引用，可留可删。

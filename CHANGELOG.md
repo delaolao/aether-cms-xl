@@ -4,6 +4,31 @@
 
 > 版本号遵循语义化。
 
+## [0.18.0] - 2026-12-23
+
+### 📖 新增 PDF 在线阅读器发布方式（现有附件下载保留）
+
+- 新指令 `[pdfviewer:vault/documents/xxx.pdf|显示名]`：站内阅读器（pdf.js 渲染到 canvas），
+  不进入附件下载块、页面不出现 PDF 文件直链
+- 新模式的 PDF 存放到受保护目录 `content/uploads/vault/documents/`，静态守卫拦截
+  `/content/uploads/vault/**`；前台经短期 AES-GCM 加密凭证请求 `/api/pdf/stream`，
+  HTML 里只有凭证、不含路径；凭证有效期由 `PDF_VIEWER_TOKEN_TTL` 控制（默认 12 小时）
+- 前台阅读器 `assets/pdf-reader.js`：翻页 / 页码 / 缩放 / 适应宽度 / 全屏；无下载、打印按钮，
+  `@media print` 隐藏；仅含阅读器的页面才按需加载脚本
+- 后台 📎 菜单新增「上传 PDF 并插入在线阅读器」；PDF 封面生成器同时识别 `[pdfviewer:…]`
+  （经登录态 `/api/pdf/file` 读取）
+- 摘要清洗、卡片角标、后台预览同步适配；现有 `[file:…]` 附件下载链路零改动
+- 配置：`PDF_VIEWER_TOKEN_TTL`（秒，默认 43200）；token 密钥由 `COOKIE_SECRET` 派生
+
+**本地验证**：`node --check` 全部通过；vault 存取 / 路径穿越拦截 / 凭证伪造与过期校验通过；
+`renderMarkdown` 渲染 `[pdfviewer:…]` 不泄露路径、同文 `[file:…]` 仍输出下载链接；
+摘要清洗与卡片角标正确。
+
+**线上验证**（2026-12-23，172.17.4.225 / https://xl.dleu.net）：部署前已备份代码
+（`/home/admin/aether-sync-backups/xl-code-20261223-pdfviewer.tar.gz`）；线上自检 PDF 渲染出阅读器、
+`/api/pdf/stream` 返回 200（`application/pdf` + `inline`）、受保护目录直链 404、坏凭证 403、
+旧 `[file:…]` 下载链接保留；首页 / 文章页 / 后台登录页均 200。
+
 ## [0.17.9] - 2026-09-19
 
 ### 🎨 `default` 主题也支持资料封面（三套主题齐了）

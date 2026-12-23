@@ -136,6 +136,14 @@
 - 分享栏与附件块均由全局钩子注入，**切换任意主题都生效**；不含 Twitter/X 等受限平台
 - 配置：`.env` 中的 `SHARE_BAR_ENABLED`
 
+### PDF 在线阅读器（不暴露下载链接）
+- 新增一种发布方式，与现有「封面 + `[file:…]` 附件下载」并存：
+  在正文写 `[pdfviewer:vault/documents/xxx.pdf|显示名]`，或后台 📎 →「上传 PDF 并插入在线阅读器」
+- PDF 存于受保护目录 `content/uploads/vault/documents/`，静态直链被文件守卫拦截；前台 HTML 只输出阅读器容器与短期加密凭证（不含路径）
+- 前台用 pdf.js 渲染到 canvas：翻页 / 页码 / 缩放 / 适应宽度 / 全屏；**不提供下载、打印入口**，打印样式隐藏阅读器
+- 凭证有效期：`.env` 的 `PDF_VIEWER_TOKEN_TTL`（秒，默认 43200 = 12 小时）；密钥由 `COOKIE_SECRET` 派生
+- 仅动态站点生效；静态导出不生成阅读器。现有 `[file:…]` 附件模式保持不变
+
 ### 开放接口（只读 API / oEmbed）
 - `GET /api/public/site`：站点信息（标题、描述、URL、语言、导航）
 - `GET /api/public/posts`：已发布文章列表，支持 `limit` / `offset` / `tag` / `category` / `q` / `hasVideo` / `hasAttachment`
